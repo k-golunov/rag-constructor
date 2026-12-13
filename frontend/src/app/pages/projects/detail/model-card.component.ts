@@ -97,6 +97,16 @@ export class ModelCardComponent implements OnInit {
   private draftSource = '';
   private editRevision = 0;
   private latestId: string | null = null;
+  private draftBaseId: string | null = null;
+  conflictBlocked = signal(false);
+  conflictingCard = signal<ModelCard | null>(null);
+
+  get conflictFields() {
+    const latest = this.conflictingCard();
+    return latest
+      ? this.fields.filter((field) => latest.context[field.key] !== this.context[field.key])
+      : [];
+  }
 
   readonly fields: { key: keyof CardContext; label: string; hint: string; max: number }[] = [
     {
@@ -226,6 +236,9 @@ export class ModelCardComponent implements OnInit {
   edit(): void {
     if (this.busy()) return;
     const card = this.selected();
+    this.draftBaseId = this.latestId;
+    this.conflictBlocked.set(false);
+    this.conflictingCard.set(null);
     this.context = card ? { ...card.context } : emptyContext();
     this.measurements = card && !card.is_stale ? card.measurements.map((m) => ({ ...m })) : [];
     this.draftSource = card?.source_sha256 ?? '';
@@ -242,6 +255,8 @@ export class ModelCardComponent implements OnInit {
   cancel(): void {
     if (this.busy()) return;
     this.editRevision++;
+    this.conflictBlocked.set(false);
+    this.conflictingCard.set(null);
     this.editing.set(false);
     this.draft.set(null);
     this.error.set('');
@@ -327,7 +342,7 @@ export class ModelCardComponent implements OnInit {
   }
   save(): void {
     const card = this.draft();
-    if (!card || this.dirty() || this.busy()) return;
+    if (!card || this.dirty() || this.busy() || this.conflictBlocked()) return;
     this.busy.set(true);
     this.error.set('');
     this.http
@@ -335,7 +350,7 @@ export class ModelCardComponent implements OnInit {
         context: card.context,
         measurements: card.measurements,
         source_sha256: card.source_sha256,
-        base_version_id: this.latestId,
+        base_version_id: this.draftBaseId,
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -354,11 +369,78 @@ export class ModelCardComponent implements OnInit {
           this.fail(err);
           if (err.status === 409) {
             this.dirty.set(true);
-            this.loadVersions();
+            this.conflictBlocked.set(true);
+            this.conflictingCard.set(null);
+            this.reviewConflict();
           }
         },
       });
   }
+
+  measurementDescription(measurement: Measurement): string {
+    return (
+      `${measurement.name}: ${measurement.value ?? 'не указано'} ${measurement.unit}.\n` +
+      `Выборка: ${measurement.sample_size ?? 'не указана'}; набор: ${measurement.dataset}.\n` +
+      `Методика: ${measurement.method}.\nДата: ${measurement.measured_at}; проверяющий: ${measurement.reviewer}.`
+    );
+  }
+
+  reviewConflict(): void {
+    if (this.busy() || !this.conflictBlocked()) return;
+    this.busy.set(true);
+    this.http
+      .get<{ total: number; items: CardSummary[] }>(`${this.base}?offset=0&limit=25`)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (result) => {
+          this.versions.set(result.items);
+          this.total.set(result.total);
+          this.latestId = result.items[0]?.id ?? null;
+          if (this.latestId === this.draftBaseId) {
+            // A 409 can also mean that settings/documents changed, without a new card.
+            this.conflictBlocked.set(false);
+            this.busy.set(false);
+            return;
+          }
+          if (!this.latestId) {
+            this.busy.set(false);
+            return;
+          }
+          this.http
+            .get<ModelCard>(`${this.base}/${this.latestId}`)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+              next: (latest) => {
+                this.conflictingCard.set(latest);
+                this.busy.set(false);
+              },
+              error: (err) => this.fail(err),
+            });
+        },
+        error: (err) => this.fail(err),
+      });
+  }
+
+  acknowledgeConflict(): void {
+    const latest = this.conflictingCard();
+    if (!latest?.id || this.busy()) return;
+    // Only an explicit reconciliation can advance the draft's concurrency token.
+    this.draftBaseId = latest.id;
+    this.conflictingCard.set(null);
+    this.conflictBlocked.set(false);
+    this.draft.set(null);
+    this.changed();
+    this.notice.set('Сверка подтверждена. Обновите предпросмотр перед сохранением.');
+  }
+
+  useLatestVersion(): void {
+    const latest = this.conflictingCard();
+    if (!latest?.id || this.busy()) return;
+    this.selected.set(latest);
+    this.latestId = latest.id;
+    this.edit();
+  }
+
   export(format: 'md' | 'docx'): void {
     const card = this.selected();
     if (!card?.id || this.downloading()) return;

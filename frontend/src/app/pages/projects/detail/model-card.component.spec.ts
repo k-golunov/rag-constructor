@@ -183,6 +183,105 @@ describe('Project model card', () => {
     expect(component.dirty()).toBe(true);
     expect(component.error()).toContain('Настройки изменились');
   });
+  it('requires explicit reconciliation before advancing a conflicting draft base', () => {
+    component.edit();
+    component.context.owner = 'Мои правки';
+    component.measurements = [{ ...measurement }];
+    component.changed();
+    const mine = card({
+      id: null,
+      number: null,
+      context: { ...component.context },
+      measurements: [{ ...measurement }],
+    });
+    http.post.mockReturnValueOnce(of(mine));
+    component.prepare();
+    const other = card({
+      id: 'card-2',
+      number: 2,
+      context: { ...card().context, owner: 'Правки коллеги' },
+      measurements: [{ ...measurement, value: 90 }],
+    });
+    http.get.mockReturnValueOnce(of({ total: 2, items: [other, card()] }));
+    http.get.mockReturnValueOnce(of(other));
+    http.post.mockReturnValueOnce(
+      throwError(() => ({ status: 409, error: { detail: 'Уже сохранена новая версия' } })),
+    );
+    component.save();
+    expect(http.post.mock.calls.at(-1)?.[1].base_version_id).toBe('card-1');
+    expect(component.conflictBlocked()).toBe(true);
+    expect(component.context.owner).toBe('Мои правки');
+    expect(component.measurements[0].value).toBe(0);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Правки коллеги');
+    expect(fixture.nativeElement.textContent).toContain('Мои правки');
+    expect(fixture.nativeElement.textContent).toContain('90');
+    http.post.mockReturnValueOnce(of(mine));
+    component.prepare();
+    const calls = http.post.mock.calls.length;
+    component.save();
+    expect(http.post).toHaveBeenCalledTimes(calls);
+    expect(component.conflictBlocked()).toBe(true);
+
+    // The user reconciles the fields and explicitly confirms before rebasing.
+    component.context.owner = 'Мои правки и правки коллеги';
+    component.changed();
+    component.acknowledgeConflict();
+    expect(component.conflictBlocked()).toBe(false);
+    expect(component.dirty()).toBe(true);
+    http.post.mockReturnValueOnce(of({ ...mine, context: { ...component.context } }));
+    component.prepare();
+    http.post.mockReturnValueOnce(of(card({ id: 'card-3', number: 3 })));
+    component.save();
+    expect(http.post.mock.calls.at(-1)?.[1].base_version_id).toBe('card-2');
+    expect(http.post.mock.calls.at(-1)?.[1].context.owner).toBe('Мои правки и правки коллеги');
+  });
+
+  it('pins the draft base even if the version listing refreshes during editing', () => {
+    component.edit();
+    http.get.mockReturnValueOnce(
+      of({ total: 2, items: [card({ id: 'card-2', number: 2 }), card()] }),
+    );
+    component.loadVersions();
+    http.post.mockReturnValueOnce(of(card({ id: 'card-3', number: 3 })));
+    component.save();
+    expect(http.post.mock.calls.at(-1)?.[1].base_version_id).toBe('card-1');
+  });
+
+  it('can explicitly replace a conflicting draft with the new saved version', () => {
+    component.edit();
+    component.context.owner = 'Мои правки';
+    const other = card({
+      id: 'card-2',
+      number: 2,
+      context: { ...card().context, owner: 'Правки коллеги' },
+    });
+    http.get.mockReturnValueOnce(of({ total: 2, items: [other, card()] }));
+    http.get.mockReturnValueOnce(of(other));
+    http.post.mockReturnValueOnce(throwError(() => ({ status: 409 })));
+    component.save();
+    component.useLatestVersion();
+    expect(component.context.owner).toBe('Правки коллеги');
+    expect(component.conflictBlocked()).toBe(false);
+    expect(component.editing()).toBe(true);
+  });
+
+  it('keeps saving blocked when fetching the conflicting version fails, and supports retry', () => {
+    component.edit();
+    const other = card({ id: 'card-2', number: 2 });
+    http.get.mockReturnValueOnce(of({ total: 2, items: [other] }));
+    http.get.mockReturnValueOnce(throwError(() => ({ status: 503 })));
+    http.post.mockReturnValueOnce(throwError(() => ({ status: 409 })));
+    component.save();
+    expect(component.conflictBlocked()).toBe(true);
+    expect(component.conflictingCard()).toBeNull();
+    http.get.mockReturnValueOnce(of({ total: 2, items: [other] }));
+    http.get.mockReturnValueOnce(of(other));
+    component.reviewConflict();
+    expect(component.conflictingCard()?.id).toBe('card-2');
+    expect(component.conflictBlocked()).toBe(true);
+  });
+
   it('renders user text as text and shows changed project fields', () => {
     component.selected.set(
       card({

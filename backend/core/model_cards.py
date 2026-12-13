@@ -31,6 +31,11 @@ from backend.db.models import (
     ModelCardVersion,
 )
 
+# XML 1.0 Char production; shared by validation and legacy export cleanup.
+INVALID_XML_CHARS = re.compile(
+    r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
+
 TEMPLATE_VERSION = 1
 GOOGLE_REFERENCE = "https://arxiv.org/abs/1810.03993"
 CONTEXT_LABELS = {
@@ -298,9 +303,7 @@ def preview(db, project_id, payload):
             return any(invalid_text(item) for item in value.values())
         if isinstance(value, list):
             return any(invalid_text(item) for item in value)
-        return isinstance(value, str) and bool(
-            re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
-        )
+        return isinstance(value, str) and bool(INVALID_XML_CHARS.search(value))
 
     if invalid_text(authored):
         raise HTTPException(422, "Текст содержит недопустимые управляющие символы.")
@@ -418,7 +421,7 @@ def card_response(card, current_source, current_digest):
 
 def _plain(value):
     # Strip XML-invalid controls from automatic fields too (e.g. imported names).
-    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", "", str(value))
+    return INVALID_XML_CHARS.sub("", str(value))
 
 
 def markdown(card):
@@ -483,8 +486,8 @@ def word_document(card):
         "Снимок на дату сохранения. Перед применением сверяйте его с текущим проектом."
     )
     for i, item in enumerate(card.sections, 1):
-        doc.add_paragraph(f"{i} {item['title']}", "Heading 1")
-        p = doc.add_paragraph(item["english_title"])
+        doc.add_paragraph(_plain(f"{i} {item['title']}"), "Heading 1")
+        p = doc.add_paragraph(_plain(item["english_title"]))
         p.paragraph_format.keep_with_next = True
         for run in p.runs:
             run.italic = True

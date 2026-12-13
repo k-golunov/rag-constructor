@@ -506,3 +506,57 @@ fieldset {
     display: block;
   }
 }
+
+.conflict-review {
+  padding: 18px;
+  margin-bottom: 22px;
+  border: 1px solid #eddfbd;
+  border-radius: 9px;
+  background: #fffaf0;
+}
+.conflict-review h3,
+.conflict-review h4 {
+  margin: 0 0 12px;
+}
+.conflict-review > p {
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.conflict-field {
+  margin-bottom: 16px;
+}
+.conflict-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 10px 0;
+}
+.conflict-columns > div {
+  min-width: 0;
+}
+.conflict-columns p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 6px;
+}
+.conflict-columns small {
+  color: #718096;
+}
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+.conflict-actions .button {
+  white-space: normal;
+  text-align: left;
+}
+@media (max-width: 760px) {
+  .conflict-columns {
+    grid-template-columns: 1fr;
+  }
+}

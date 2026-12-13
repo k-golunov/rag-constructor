@@ -10,7 +10,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from docx import Document
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, text, update
 
 from backend.db.models import DataSource, ExecutionRun, IndexVersion, ModelCardVersion
 from backend.tests import test_rag_pipeline as pipeline
@@ -345,3 +345,67 @@ def test_markdown_escapes_authored_html_and_xml_control_is_rejected(card_project
         url + "/preview", json={"context": {"owner": "invalid\x00control"}}
     )
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("character", ["\ufffe", "\uffff", "\x00", "\x0b"])
+def test_xml_invalid_characters_are_rejected_before_saving(card_project, character):
+    client, _project, url = card_project
+    payload = {"context": {"owner": f"before{character}after"}}
+    assert client.post(url + "/preview", json=payload).status_code == 422
+    draft = prepare(client, url)
+    assert (
+        client.post(
+            url, json={**payload, "source_sha256": draft["source_sha256"]}
+        ).status_code
+        == 422
+    )
+    assert client.get(url).json()["total"] == 0
+
+
+@pytest.mark.parametrize("character", ["\ufffe", "\uffff", "\x00", "\ud800"])
+def test_word_export_cleans_legacy_xml_characters_without_changing_version(
+    card_project, character
+):
+    client, _project, url = card_project
+    card = save(client, url)
+    # Simulate a historical row written before validation was fixed.
+    with TestingSessionLocal() as db:
+        record = db.get(ModelCardVersion, UUID(card["id"]))
+        sections = [dict(item) for item in record.sections]
+        sections[0] = {
+            **sections[0],
+            "title": f"Title{character}end",
+            "english_title": f"English{character}end",
+            "paragraphs": [f"Before{character}after \t\nEmoji \U0001f642"],
+        }
+        source = {**record.source_snapshot, "project_name": f"Project{character}end"}
+        db.execute(
+            update(ModelCardVersion)
+            .where(ModelCardVersion.id == record.id)
+            .values(sections=sections, source_snapshot=source)
+        )
+        db.commit()
+    response = client.get(f"{url}/{card['id']}/export?format=docx")
+    assert response.status_code == 200
+    document = Document(io.BytesIO(response.content))
+    paragraphs = [p.text for p in document.paragraphs]
+    assert "Model Card Projectend" in paragraphs
+    assert "1 Titleend" in paragraphs and "Englishend" in paragraphs
+    assert "Beforeafter \t\nEmoji \U0001f642" in paragraphs
+    # Cleanup is limited to the export, never rewriting the immutable card.
+    with TestingSessionLocal() as db:
+        assert (
+            db.get(ModelCardVersion, UUID(card["id"])).sections[0]["title"]
+            == f"Title{character}end"
+        )
+
+
+def test_xml_valid_unicode_and_whitespace_survive_save_and_export(card_project):
+    client, _project, url = card_project
+    value = "Текст \tстрока\nСледующая \U0001f642 \U00010000"
+    card = save(client, url, prepare(client, url, context={"intended_use": value}))
+    response = client.get(f"{url}/{card['id']}/export?format=docx")
+    assert response.status_code == 200
+    assert "Назначение: " + value in [
+        p.text for p in Document(io.BytesIO(response.content)).paragraphs
+    ]

@@ -22,6 +22,67 @@
     <p class="loading" role="status">Подготавливаем карточку…</p>
   }
 
+  @if (conflictBlocked()) {
+    <section class="conflict-review" aria-labelledby="conflict-title" role="region">
+      <h3 id="conflict-title">Карточка изменена другим редактором</h3>
+      <p>
+        Ваш черновик сохранён в редакторе. Сначала сравните его с новой версией и перенесите нужные
+        правки. Обновление предпросмотра само по себе не разрешает конфликт.
+      </p>
+      @if (conflictingCard(); as latest) {
+        <h4>Новая сохранённая версия {{ latest.number }} и ваш черновик</h4>
+        @for (field of conflictFields; track field.key) {
+          <div class="conflict-field">
+            <strong>{{ field.label }}</strong>
+            <div class="conflict-columns">
+              <div>
+                <small>Версия {{ latest.number }}</small>
+                <p>{{ latest.context[field.key] || 'Не заполнено' }}</p>
+              </div>
+              <div>
+                <small>Ваш черновик</small>
+                <p>{{ context[field.key] || 'Не заполнено' }}</p>
+              </div>
+            </div>
+          </div>
+        } @empty {
+          <p>Текстовые поля совпадают. Проверьте результаты измерений ниже.</p>
+        }
+        <h4>Результаты измерений</h4>
+        <div class="conflict-columns">
+          <div>
+            <small>Версия {{ latest.number }}</small>
+            @for (measurement of latest.measurements; track $index) {
+              <p>{{ measurementDescription(measurement) }}</p>
+            } @empty {
+              <p>Измерения не добавлены.</p>
+            }
+          </div>
+          <div>
+            <small>Ваш черновик</small>
+            @for (measurement of measurements; track $index) {
+              <p>{{ measurementDescription(measurement) }}</p>
+            } @empty {
+              <p>Измерения не добавлены.</p>
+            }
+          </div>
+        </div>
+        <div class="conflict-actions">
+          <button class="button primary" (click)="acknowledgeConflict()" [disabled]="busy()">
+            Я сверил изменения — продолжить с моим черновиком
+          </button>
+          <button class="button secondary" (click)="useLatestVersion()" [disabled]="busy()">
+            Заменить черновик версией {{ latest.number }}
+          </button>
+        </div>
+      } @else {
+        <button class="button secondary" (click)="reviewConflict()" [disabled]="busy()">
+          Загрузить новую версию для сравнения
+        </button>
+      }
+    </section>
+  }
+
   <div class="workspace" [class.is-editing]="editing()">
     <aside class="sidebar">
       @if (editing()) {
@@ -132,7 +193,7 @@
           <button
             class="button primary"
             (click)="save()"
-            [disabled]="busy() || dirty() || !draft()"
+            [disabled]="busy() || dirty() || !draft() || conflictBlocked()"
           >
             Сохранить версию
           </button>
