@@ -218,6 +218,9 @@ class ResponseTrace:
                 "source": doc.metadata.get("source"),
                 "document_version_id": doc.metadata.get("document_version_id"),
                 "document_sha256": doc.metadata.get("document_sha256"),
+                "start_char": doc.metadata.get("start_char"),
+                "end_char": doc.metadata.get("end_char"),
+                "source_text_sha256": doc.metadata.get("source_text_sha256"),
                 "metadata": doc.metadata,
             }
             for rank, doc in enumerate(docs, 1)

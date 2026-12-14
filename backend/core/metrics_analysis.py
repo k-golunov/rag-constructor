@@ -101,7 +101,7 @@ def preview(db, project_id, payload):
         )
         owners.setdefault(digest, plan["name"])
     return {
-        "metrics_status": "not_implemented",
+        "metrics_status": "available",
         "preview_sha256": plan_checksum(version, examples, plans, payload.repeats),
         "question_count": len(examples),
         "result_count": len(examples) * len(plans) * payload.repeats,
@@ -151,7 +151,7 @@ def metadata(db, batch):
     return {
         "schema_version": 1,
         "exported_at": datetime.now(UTC),
-        "metrics": {"status": "not_implemented", "scores": None},
+        "metrics": {"status": "available", "scores": None},
         "evaluation_contract": {
             "input_schema_version": 1,
             "result_schema_version": 1,

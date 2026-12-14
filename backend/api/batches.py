@@ -1,15 +1,19 @@
 """Batch execution API. Creation pins inputs; execution can be resumed explicitly."""
 
+import asyncio
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.core import batch as service
 from backend.core import metrics_analysis as analysis
+from backend.core import retrieval_analysis
 from backend.core.batch_queue import cancel, enqueue, publish_job
 from backend.db.batch_schemas import BatchCreate
 from backend.db.database import get_db
@@ -170,3 +174,36 @@ def export(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/{batch_id}/retrieval-metrics")
+def retrieval_metrics(
+    project_id: UUID,
+    batch_id: UUID,
+    k: int | None = Query(None, ge=1, le=100),
+    format: Literal["json", "csv"] = "json",
+    download: bool = False,
+    snapshot_sha256: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+    db: Session = Depends(get_db),
+):
+    if db.get_bind().dialect.name == "postgresql":
+        db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        db.execute(text("SET TRANSACTION READ ONLY"))
+    batch = service.batch_or_404(db, project_id, batch_id)
+    data = asyncio.run(retrieval_analysis.report(db, batch, k))
+    if snapshot_sha256 is not None and snapshot_sha256 != data["snapshot_sha256"]:
+        raise HTTPException(
+            409, "Результаты поиска изменились. Пересчитайте метрики перед экспортом."
+        )
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if download or format == "csv":
+        headers["Content-Disposition"] = (
+            f'attachment; filename="retrieval-metrics-{batch_id}.{format}"'
+        )
+    if format == "csv":
+        return Response(
+            "\ufeff" + retrieval_analysis.export_csv(data),
+            media_type="text/csv; charset=utf-8",
+            headers=headers,
+        )
+    return JSONResponse(jsonable_encoder(data), headers=headers)

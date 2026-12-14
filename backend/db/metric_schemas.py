@@ -31,6 +31,10 @@ class RetrievedChunk(Contract):
     document_version_id: UUID | None = None
     document_sha256: str | None = None
 
+    start_char: int | None = Field(default=None, ge=0)
+    end_char: int | None = Field(default=None, ge=1)
+    source_text_sha256: str | None = None
+
 
 class Provenance(Contract):
     project_id: UUID
@@ -60,6 +64,7 @@ class MetricInput(Contract):
     reference_answer: str | None = None
     evidence: list[Evidence] | None = None
     retrieved_chunks: list[RetrievedChunk] | None = None
+    retrieval_top_k: int | None = Field(default=None, ge=1, le=100)
     context_chunk_ids: list[str] | None = None
     unanswerable: bool | None = None
     category: str | None = None
@@ -153,5 +158,5 @@ class EvaluationCheckList(Contract):
 
 
 class EvaluatorCatalog(Contract):
-    metrics_status: Literal["not_implemented"] = "not_implemented"
+    metrics_status: Literal["not_implemented", "available"] = "available"
     evaluators: list[EvaluatorDescriptor]

@@ -66,6 +66,7 @@ npm start
 | [Версионирование](docs/versioning.md) | Снимки настроек, документов и индексов |
 | [Наборы вопросов](docs/question-sets.md) | Разметка, версии и разделение tuning/test |
 | [Пакетные прогоны](docs/batch-processing.md) и [фоновое выполнение](docs/background-execution.md) | Сравнение вариантов, очередь, повторы и отмена |
+| [Метрики поиска](docs/retrieval-metrics.md) | Hit Rate, MRR, Evidence Recall и экспорт |
 | [Оценка и анализ метрик](docs/metrics-analysis.md) | Проверка ответов и интерпретация результатов |
 | [Окружение разработчика](docs/development.md) и [тесты](docs/testing.md) | Установка зависимостей, линтеры и команды проверок |
 | [Эксплуатация](docs/operations.md) | Настройки инфраструктуры, миграции, хранилища и диагностика |

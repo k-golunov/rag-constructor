@@ -6,13 +6,6 @@
     </div>
     <span class="badge">Сбор данных</span>
   </div>
-  <div class="notice" role="note">
-    <strong>Расчёт метрик пока не подключён.</strong>
-    <p>
-      Здесь можно собрать ответы на одном наборе вопросов, сравнить условия выполнения и выгрузить
-      исходные данные. Оценки качества не рассчитываются.
-    </p>
-  </div>
   @if (error()) {
     <p role="alert" class="error">{{ error() }}</p>
   }
@@ -334,6 +327,93 @@
         ><button (click)="export('json')" [disabled]="busy()">Экспорт JSON</button
         ><button (click)="export('csv')" [disabled]="busy()">Экспорт CSV</button>
       </div>
+      <section class="retrieval-report" aria-labelledby="retrieval-heading">
+        <h4 id="retrieval-heading">Оценка поиска</h4>
+        <div class="actions">
+          <label
+            >Глубина оценки (k)
+            <input
+              type="number"
+              min="1"
+              step="1"
+              [max]="retrievalCutoff(batch) ?? 100"
+              [placeholder]="retrievalCutoff(batch)?.toString() ?? 'Авто'"
+              [(ngModel)]="retrievalK"
+              (ngModelChange)="clearRetrievalReport()"
+              [disabled]="busy()"
+            />
+          </label>
+          <button
+            class="primary"
+            (click)="evaluateRetrieval()"
+            [disabled]="busy() || !validRetrievalK(batch)"
+          >
+            Оценить поиск
+          </button>
+          @if (retrievalReport(); as report) {
+            @if (report.batch_id === batch.id) {
+              <button (click)="exportRetrieval('json')" [disabled]="busy()">Метрики JSON</button>
+              <button (click)="exportRetrieval('csv')" [disabled]="busy()">Метрики CSV</button>
+            }
+          }
+        </div>
+        <p class="hint">
+          Оценка использует сохранённый порядок найденных фрагментов. По умолчанию k равно
+          наименьшей глубине поиска среди вариантов.
+        </p>
+        @if (retrievalReport(); as report) {
+          @if (report.batch_id === batch.id) {
+            <p aria-live="polite">
+              {{ report.dataset.name }} · версия {{ report.dataset.version }} · k =
+              {{ report.k ?? '—' }} · метод {{ report.method_version }}
+            </p>
+            @if (report.is_partial) {
+              <p class="hint">
+                Частичный отчёт. Пересчитайте после завершения сбора, чтобы получить итоговые
+                значения.
+              </p>
+            }
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Конфигурация</th>
+                    @for (metric of retrievalMetrics; track metric.id) {
+                      <th scope="col">{{ metric.label }}</th>
+                    }
+                    <th scope="col">Оценено</th>
+                    <th scope="col">Пропуски</th>
+                    <th scope="col">Ошибки</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of report.summary; track row.variant_id) {
+                    <tr>
+                      <th scope="row">{{ row.name }}</th>
+                      @for (metric of retrievalMetrics; track metric.id) {
+                        <td>
+                          {{
+                            row.metrics[metric.id].mean === null
+                              ? '—'
+                              : (row.metrics[metric.id].mean | number: '1.0-3')
+                          }}
+                        </td>
+                      }
+                      <td>{{ row.metrics.hit_rate.scored_questions }}</td>
+                      <td>{{ row.metrics.hit_rate.skipped_questions }}</td>
+                      <td>{{ row.metrics.hit_rate.error_questions }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <p class="hint">
+              Среднее по вопросам. При нескольких прогонах вопрос может учитываться в нескольких
+              столбцах статуса.
+            </p>
+          }
+        }
+      </section>
       @if (batch.status !== 'completed' && batch.status !== 'completed_with_errors') {
         <p class="hint">
           Экспорт доступен сейчас и будет отмечен как частичный. В него войдут все результаты
@@ -420,10 +500,7 @@
           </select></label
         >
       </div>
-      <p class="hint">
-        Результатов по фильтру: {{ resultsTotal() }}. Это данные для оценки, расчёт метрик не
-        подключён.
-      </p>
+      <p class="hint">Результатов по фильтру: {{ resultsTotal() }}.</p>
       @for (result of results(); track result.id) {
         <section class="result">
           <div class="actions">
@@ -433,6 +510,49 @@
             }}</span>
           </div>
           <h4>{{ result.example.question }}</h4>
+          @if (retrievalResult(result); as retrieval) {
+            <div class="retrieval-result">
+              <div class="actions">
+                @for (metric of retrievalMetrics; track metric.id) {
+                  <span
+                    ><strong>{{ metric.id === 'mrr' ? 'Reciprocal Rank' : metric.label }}</strong>
+                    {{
+                      retrieval.metrics[metric.id].value === null
+                        ? '—'
+                        : (retrieval.metrics[metric.id].value | number: '1.0-3')
+                    }}
+                  </span>
+                }
+              </div>
+              <p class="hint">
+                {{ retrieval.metrics.hit_rate.explanation }}
+                @if (retrieval.metrics.hit_rate.missing_data?.length) {
+                  {{ missingData(retrieval.metrics.hit_rate.missing_data ?? []) }}.
+                }
+              </p>
+              @if (retrieval.details.evidence?.length) {
+                <details>
+                  <summary>Покрытие эталонных выдержек</summary>
+                  <ol>
+                    @for (evidence of retrieval.details.evidence; track $index) {
+                      <li>
+                        {{ evidence.file_name }} [{{ evidence.start_char }},
+                        {{ evidence.end_char }})
+                        @if (evidence.rank !== null) {
+                          · Полное покрытие на позиции {{ evidence.rank }}
+                        } @else {
+                          · Полного покрытия нет
+                        }
+                        @for (chunk of evidence.chunks; track chunk.rank) {
+                          <span class="badge" [title]="chunk.id">Чанк №{{ chunk.rank }}</span>
+                        }
+                      </li>
+                    }
+                  </ol>
+                </details>
+              }
+            </div>
+          }
           <div class="answer-grid">
             <div class="answer-card">
               <h5>Полученный ответ</h5>
