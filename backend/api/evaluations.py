@@ -35,7 +35,7 @@ def project_exists(db, project_id):
 def descriptors(project_id: UUID, db: Session = Depends(get_db)):
     project_exists(db, project_id)
     return {
-        "metrics_status": "not_implemented",
+        "metrics_status": "available",
         "evaluators": [
             value.descriptor.model_dump(mode="json") for value in REGISTRY.values()
         ],
@@ -90,6 +90,7 @@ async def evaluate(
 @router.get(
     "/batches/{batch_id}/results/{result_id}/evaluation-checks",
     response_model=EvaluationCheckList,
+    response_model_exclude_unset=True,
 )
 def checks(
     project_id: UUID,

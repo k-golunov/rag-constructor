@@ -1,7 +1,7 @@
 import { Component, Input, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { JsonPipe } from '@angular/common';
+import { DecimalPipe, JsonPipe } from '@angular/common';
 import { Observable, Subject, finalize, takeUntil } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import { apiErrorMessage } from '../../../models/settings-validation';
@@ -120,6 +120,55 @@ interface Result {
   evaluation_checks?: EvaluationCheck[];
   attempts: Attempt[];
 }
+type MetricName = 'hit_rate' | 'mrr' | 'evidence_recall';
+
+interface RetrievalResult {
+  result_id: string;
+  execution_run_id: string | null;
+  metrics: Record<
+    MetricName,
+    {
+      status: string;
+      value: number | null;
+      explanation: string;
+      missing_data?: string[];
+    }
+  >;
+  details: {
+    evidence?: {
+      file_name: string;
+      start_char: number;
+      end_char: number;
+      rank: number | null;
+      chunks: { id: string; rank: number }[];
+    }[];
+  };
+}
+
+interface RetrievalReport {
+  batch_id: string;
+  k: number | null;
+  is_partial: boolean;
+  method_version: string;
+  snapshot_sha256: string;
+  dataset: { name: string; version: number };
+  summary: {
+    variant_id: string;
+    name: string;
+    search_top_k: number | null;
+    metrics: Record<
+      MetricName,
+      {
+        mean: number | null;
+        scored_questions: number;
+        skipped_questions: number;
+        error_questions: number;
+      }
+    >;
+  }[];
+  results: RetrievalResult[];
+}
+
 interface Page<T> {
   total: number;
   items: T[];
@@ -137,7 +186,7 @@ interface Version {
 @Component({
   selector: 'app-batches',
   standalone: true,
-  imports: [FormsModule, JsonPipe],
+  imports: [FormsModule, JsonPipe, DecimalPipe],
   templateUrl: './batches.component.html',
   styleUrl: './batches.component.css',
 })
@@ -163,6 +212,14 @@ export class BatchesComponent implements OnInit, OnDestroy {
   selected = signal<Batch | null>(null);
   results = signal<Result[]>([]);
   resultsTotal = signal(0);
+  retrievalK: number | null = null;
+  retrievalReport = signal<RetrievalReport | null>(null);
+  retrievalRows = signal(new Map<string, RetrievalResult>());
+  readonly retrievalMetrics: { id: MetricName; label: string }[] = [
+    { id: 'hit_rate', label: 'Hit Rate' },
+    { id: 'mrr', label: 'MRR' },
+    { id: 'evidence_recall', label: 'Evidence Recall' },
+  ];
   batchTotal = signal(0);
   error = signal<string | null>(null);
   busy = signal(false);
@@ -335,6 +392,10 @@ export class BatchesComponent implements OnInit, OnDestroy {
       this.results.set([]);
     }
     this.request(this.http.get<Batch>(`${this.base}/${id}`), (batch) => {
+      if (this.selected()?.id !== id) {
+        this.retrievalK = null;
+        this.clearRetrievalReport();
+      }
       this.selected.set(batch);
       this.loadResults(false);
     });
@@ -354,6 +415,7 @@ export class BatchesComponent implements OnInit, OnDestroy {
   }
   execute(): void {
     const batch = this.selected();
+    this.clearRetrievalReport();
     if (batch)
       this.request(this.http.post<Batch>(`${this.base}/${batch.id}/execute`, {}), () =>
         this.refresh(),
@@ -361,6 +423,7 @@ export class BatchesComponent implements OnInit, OnDestroy {
   }
   retry(result: Result): void {
     const batch = this.selected();
+    this.clearRetrievalReport();
     if (batch)
       this.request(
         this.http.post<Batch>(`${this.base}/${batch.id}/results/${result.id}/retry`, {}),
@@ -379,24 +442,94 @@ export class BatchesComponent implements OnInit, OnDestroy {
     if (!batch) return;
     this.request(this.http.post<Batch>(`${this.base}/${batch.id}/rerun`, {}), (next) => {
       this.selected.set(next);
+      this.retrievalK = null;
+      this.clearRetrievalReport();
       this.resultStatus = '';
       this.resultVariant = '';
       this.refresh();
     });
   }
+  retrievalCutoff(batch: Batch): number | null {
+    const depths = (batch.variants ?? [])
+      .map((variant) => variant.applied_settings['top_k'])
+      .filter((depth): depth is number => typeof depth === 'number' && depth > 0);
+    return depths.length ? Math.min(...depths) : null;
+  }
+
+  validRetrievalK(batch: Batch): boolean {
+    const k = this.retrievalK;
+    return (
+      k === null || (Number.isInteger(k) && k >= 1 && k <= (this.retrievalCutoff(batch) ?? 100))
+    );
+  }
+
+  clearRetrievalReport(): void {
+    this.retrievalReport.set(null);
+    this.retrievalRows.set(new Map());
+  }
+
+  evaluateRetrieval(): void {
+    const batch = this.selected();
+    if (!batch || this.busy() || !this.validRetrievalK(batch)) return;
+    const k = this.retrievalK;
+    const params: Record<string, string> = k === null ? {} : { k: String(k) };
+    this.request(
+      this.http.get<RetrievalReport>(`${this.base}/${batch.id}/retrieval-metrics`, { params }),
+      (report) => {
+        if (this.selected()?.id !== report.batch_id || this.retrievalK !== k) return;
+        this.retrievalReport.set(report);
+        this.retrievalRows.set(new Map(report.results.map((row) => [row.result_id, row])));
+      },
+    );
+  }
+
+  retrievalResult(result: Result): RetrievalResult | undefined {
+    if (this.retrievalReport()?.batch_id !== this.selected()?.id) return;
+    const row = this.retrievalRows().get(result.id);
+    return row?.execution_run_id === (this.latest(result)?.execution_run_id ?? null)
+      ? row
+      : undefined;
+  }
+
+  exportRetrieval(format: 'json' | 'csv'): void {
+    const report = this.retrievalReport();
+    if (!report || report.batch_id !== this.selected()?.id) return;
+    const filename = `retrieval-metrics-${report.batch_id}.${format}`;
+    if (format === 'json') {
+      this.download(
+        new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+        filename,
+      );
+      return;
+    }
+    let params = new HttpParams()
+      .set('format', 'csv')
+      .set('snapshot_sha256', report.snapshot_sha256);
+    if (report.k !== null) params = params.set('k', report.k);
+    this.request(
+      this.http.get(`${this.base}/${report.batch_id}/retrieval-metrics`, {
+        params,
+        responseType: 'blob',
+      }),
+      (blob) => this.download(blob, filename),
+    );
+  }
+
+  private download(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   export(format: 'json' | 'csv'): void {
     const batch = this.selected();
     if (!batch) return;
     this.request(
       this.http.get(`${this.base}/${batch.id}/export?format=${format}`, { responseType: 'blob' }),
-      (blob) => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `rag-analysis-${batch.id}.${format}`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      },
+      (blob) => this.download(blob, `rag-analysis-${batch.id}.${format}`),
     );
   }
   checkFormat(result: Result): void {

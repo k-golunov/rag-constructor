@@ -1,12 +1,16 @@
 """Read-only adapter from saved attempts to the evaluator contract. No RAG calls."""
 
 import os
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend.config import settings
 from backend.core.evaluators import checksum
+from backend.core.ingestion.parser import ParserError, get_parser_for
 from backend.core.response_trace import redact
 from backend.db.metric_schemas import Evidence, MetricInput, Provenance, RetrievedChunk
 from backend.db.models import (
@@ -15,6 +19,7 @@ from backend.db.models import (
     BatchRun,
     BatchVariant,
     ConfigurationVersion,
+    DocumentVersion,
     ExecutionRun,
     IndexVersion,
     Project,
@@ -64,6 +69,10 @@ def build_metric_input(db, result, execution_run_id=None, examples=None):
     else:
         attempt = attempts.order_by(BatchResultAttempt.number.desc()).first()
     run = db.get(ExecutionRun, attempt.execution_run_id) if attempt else None
+    return saved_metric_input(db, result, variant, batch, version, example, run)
+
+
+def saved_metric_input(db, result, variant, batch, version, example, run):
     trace = run.response_trace if run and isinstance(run.response_trace, dict) else {}
     errors = []
     if not example:
@@ -130,6 +139,7 @@ def build_metric_input(db, result, execution_run_id=None, examples=None):
         reference_answer=example.get("reference_answer"),
         evidence=evidence,
         retrieved_chunks=chunks,
+        retrieval_top_k=variant.applied_settings.get("top_k"),
         context_chunk_ids=trace.get("context_chunk_ids"),
         unanswerable=example.get("unanswerable"),
         category=example.get("category"),
@@ -164,3 +174,64 @@ def build_metric_input(db, result, execution_run_id=None, examples=None):
         "redaction_applied", False
     )
     return MetricInput.model_validate(cleaned)
+
+
+def resolve_legacy_spans(db, sample, cache, cutoff):
+    """Anchor old snapshots only when the exact saved chunk occurs once."""
+    if not sample.retrieved_chunks or not sample.evidence or sample.unanswerable:
+        return sample
+    evidence_by_document = {item.document_version_id: item for item in sample.evidence}
+    chunks = []
+    for chunk in sample.retrieved_chunks:
+        evidence = evidence_by_document.get(chunk.document_version_id)
+        if (
+            evidence is not None
+            and chunk.rank <= cutoff
+            and chunk.text.strip()
+            and chunk.start_char is None
+            and chunk.end_char is None
+            and chunk.source_text_sha256 is None
+            and chunk.document_sha256 == evidence.document_sha256
+        ):
+            key = (chunk.document_version_id, chunk.document_sha256)
+            if key not in cache:
+                cache[key] = _legacy_source(db, sample.provenance.project_id, *key)
+            if (source := cache[key]) is not None:
+                text, digest = source
+                position = text.find(chunk.text)
+                if position >= 0 and text.find(chunk.text, position + 1) < 0:
+                    chunk = chunk.model_copy(
+                        update={
+                            "start_char": position,
+                            "end_char": position + len(chunk.text),
+                            "source_text_sha256": digest,
+                        }
+                    )
+        chunks.append(chunk)
+    return sample.model_copy(update={"retrieved_chunks": chunks})
+
+
+def _legacy_source(db, project_id, document_id, document_sha256):
+    document = db.get(DocumentVersion, document_id)
+    if (
+        document is None
+        or document.project_id != project_id
+        or document.sha256 != document_sha256
+    ):
+        return None
+    try:
+        # Parse a verified copy, so replacements cannot race the checksum check.
+        path = Path(document.file_path)
+        raw = path.read_bytes()
+        if sha256(raw).hexdigest() != document_sha256:
+            return None
+        parser = get_parser_for(document.file_name)
+        if parser is None:
+            return None
+        with TemporaryDirectory() as directory:
+            copy = Path(directory) / "document"
+            copy.write_bytes(raw)
+            text = parser.parse(str(copy))
+        return text, sha256(text.encode("utf-8")).hexdigest()
+    except (OSError, ParserError):
+        return None
