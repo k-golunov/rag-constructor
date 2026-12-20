@@ -91,10 +91,13 @@ def resolve_document(evidence, lookup):
                 "Подтверждение должно ссылаться на документ из состава этой версии набора.",
             )
         name = evidence.file_name
-        if name is not None and _base_name(name) != _base_name(by_id[identifier]):
-            raise HTTPException(
-                422, "document_version_id и file_name указывают на разные документы."
-            )
+        if name is not None:
+            matches = by_name.get(name) or by_base.get(name, [])
+            if identifier not in matches:
+                raise HTTPException(
+                    422,
+                    "document_version_id и file_name указывают на разные документы.",
+                )
         return identifier
     matches = by_name.get(evidence.file_name) or by_base.get(
         _base_name(evidence.file_name), []

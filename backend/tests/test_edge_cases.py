@@ -169,9 +169,19 @@ def test_document_lookup_by_name():
     assert resolve(file_name="old/plan.txt") == ids[4]
     assert resolve(file_name="old\\plan.txt") == ids[4]
     assert resolve(document_version_id=ids[2], file_name="report.txt") == ids[2]
+    assert resolve(document_version_id=ids[2], file_name="a/report.txt") == ids[2]
     for fields, message in (
         ({"file_name": "report.txt"}, "несколько документов"),
         ({"file_name": "missing.txt"}, "нет в составе"),
+        (
+            {"document_version_id": ids[2], "file_name": "b/report.txt"},
+            "разные документы",
+        ),
+        (
+            {"document_version_id": ids[2], "file_name": "c/report.txt"},
+            "разные документы",
+        ),
+        ({"document_version_id": ids[0], "file_name": "notes.txt"}, "разные документы"),
         ({"document_version_id": ids[2], "file_name": "notes.txt"}, "разные документы"),
         ({"document_version_id": str(uuid4()), "file_name": "notes.txt"}, "состава"),
     ):
