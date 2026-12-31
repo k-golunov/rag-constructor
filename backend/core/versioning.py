@@ -26,9 +26,9 @@ def fingerprint(value):
 
 def indexing_settings(project):
     return {
-        "pipeline_version": 1,
+        "pipeline_version": 2,
         "parser": "pdf-txt-docx-v1",
-        "splitter": "recursive-characters-v1",
+        "splitter": "recursive-characters-with-offsets-v2",
         "chunk_size": project.chunk_size,
         "chunk_overlap": project.chunk_overlap,
         "embedding_model": project.embedding_model,

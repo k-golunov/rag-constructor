@@ -75,11 +75,103 @@ describe('Analysis collection interface', () => {
     vi.useRealTimers();
   });
 
-  it('clearly states that metric calculation is unavailable', () => {
+  it('shows how to prepare a question set', () => {
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('Анализ метрик');
-    expect(text).toContain('Расчёт метрик пока не подключён.');
     expect(text).toContain('Сначала создайте набор');
+  });
+
+  it('compares saved retrieval scores and exports the same report snapshot', () => {
+    component.selected.set(batch);
+    component.results.set([
+      {
+        id: 'result-1',
+        variant_id: 'v',
+        question_example_id: 'q1',
+        repeat_number: 1,
+        status: 'success',
+        example: {
+          question: 'Контрольный вопрос',
+          reference_answer: null,
+          unanswerable: false,
+          evidence: [],
+          category: null,
+        },
+        attempts: [
+          {
+            number: 1,
+            kind: 'initial',
+            status: 'success',
+            error_code: null,
+            execution_run_id: 'run-1',
+            response_trace: null,
+          },
+        ],
+      },
+    ]);
+    const stats = { mean: 0.5, scored_questions: 1, skipped_questions: 0, error_questions: 0 };
+    const output = { status: 'scored', value: 0.5, explanation: 'Покрыта одна выдержка' };
+    const report = {
+      batch_id: batch.id,
+      k: 3,
+      is_partial: false,
+      method_version: '1.0.0',
+      snapshot_sha256: 'a'.repeat(64),
+      dataset: { name: 'Контроль', version: 2 },
+      summary: [
+        {
+          variant_id: 'v',
+          name: 'Поиск по документам',
+          search_top_k: 5,
+          metrics: { hit_rate: stats, mrr: stats, evidence_recall: stats },
+        },
+      ],
+      results: [
+        {
+          result_id: 'result-1',
+          execution_run_id: 'run-1',
+          metrics: { hit_rate: output, mrr: output, evidence_recall: output },
+          details: {
+            evidence: [
+              {
+                file_name: 'example.txt',
+                start_char: 0,
+                end_char: 10,
+                rank: 2,
+                chunks: [{ id: 'chunk-2', rank: 2 }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    component.retrievalK = 3;
+    http.get.mockReturnValueOnce(of(report));
+    component.evaluateRetrieval();
+    expect(http.get.mock.calls.at(-1)?.[0]).toContain('/batch-1/retrieval-metrics');
+    expect(http.get.mock.calls.at(-1)?.[1]).toEqual({ params: { k: '3' } });
+    expect(http.post).not.toHaveBeenCalled();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Поиск по документам');
+    expect(fixture.nativeElement.textContent).toContain('Полное покрытие на позиции 2');
+    expect(fixture.nativeElement.textContent).toContain('Покрыта одна выдержка');
+    vi.useFakeTimers();
+    const create = vi.fn(() => 'blob:retrieval-metrics');
+    class DownloadURL extends URL {}
+    Object.defineProperties(DownloadURL, {
+      createObjectURL: { value: create },
+      revokeObjectURL: { value: vi.fn() },
+    });
+    vi.stubGlobal('URL', DownloadURL);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    http.get.mockReturnValueOnce(of(new Blob(['score'], { type: 'text/csv' })));
+    component.exportRetrieval('csv');
+    const params = http.get.mock.calls.at(-1)?.[1].params;
+    expect(params.get('snapshot_sha256')).toBe(report.snapshot_sha256);
+    expect(params.get('k')).toBe('3');
+    component.exportRetrieval('json');
+    expect(create).toHaveBeenCalledTimes(2);
+    vi.runAllTimers();
   });
 
   it('renders the answer beside exact context and the pinned reference', () => {

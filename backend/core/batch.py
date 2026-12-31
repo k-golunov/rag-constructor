@@ -507,7 +507,7 @@ def batch_detail(db, batch):
         "sha256": version.sha256,
         "documents_sha256": version.documents_sha256,
     }
-    summary["metrics_status"] = "not_implemented"
+    summary["metrics_status"] = "available"
     summary["variants"] = []
     for variant in variants(db, batch):
         item = {

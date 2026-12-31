@@ -4,8 +4,13 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend.core.evaluators import REGISTRY, checksum, evaluate_saved_input
-from backend.core.metric_inputs import build_metric_input, execution_secrets
+from backend.core.metric_inputs import (
+    build_metric_input,
+    execution_secrets,
+    resolve_legacy_spans,
+)
 from backend.core.response_trace import redact
+from backend.core.retrieval_metrics import RetrievalMetric
 from backend.db.models import BatchRun, BatchVariant, EvaluationCheck, Project
 
 
@@ -27,7 +32,7 @@ async def create_check(db, result, payload):
     if evaluator is None:
         raise HTTPException(
             422,
-            "Оценщик с указанной версией не подключён. Сейчас доступна только тестовая проверка формата.",
+            "Оценщик с указанной версией не подключён.",
         )
     variant = db.get(BatchVariant, result.variant_id)
     batch = db.get(BatchRun, variant.batch_run_id)
@@ -39,6 +44,11 @@ async def create_check(db, result, payload):
         )
     sample = build_metric_input(db, result, payload.execution_run_id)
     try:
+        if isinstance(evaluator, RetrievalMetric):
+            parameters = evaluator.parameters_model.model_validate(payload.parameters)
+            sample = resolve_legacy_spans(
+                db, sample, {}, parameters.k or sample.retrieval_top_k or 0
+            )
         output = await evaluate_saved_input(sample, evaluator, payload.parameters)
     except ValidationError as exc:
         raise HTTPException(

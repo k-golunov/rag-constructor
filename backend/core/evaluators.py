@@ -6,6 +6,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from backend.core.retrieval_metrics import RETRIEVAL_EVALUATORS, retrieval_preflight
 from backend.db.metric_schemas import (
     Assessment,
     DataRequirement,
@@ -80,7 +81,13 @@ class TransportStub:
         )
 
 
-REGISTRY = {("transport_stub", "1.0.0"): TransportStub()}
+REGISTRY = {
+    ("transport_stub", "1.0.0"): TransportStub(),
+    **{
+        (item.descriptor.id, item.descriptor.version): item
+        for item in RETRIEVAL_EVALUATORS.values()
+    },
+}
 
 
 def missing_requirements(sample, descriptor):
@@ -112,7 +119,11 @@ async def evaluate_saved_input(
         parameters=actual.model_dump(mode="json"),
     )
     digest = checksum(sample.model_dump(mode="json"))
-    if sample.processing_status != "success":
+    needs_answer = getattr(evaluator, "requires_answer", True)
+    preflight = None if needs_answer else retrieval_preflight(sample)
+    if preflight is not None:
+        assessment = preflight
+    elif needs_answer and sample.processing_status != "success":
         assessment = Assessment(
             status="skipped",
             explanation="Ответ ещё не сохранён успешно; оценка не запускалась.",

@@ -47,7 +47,7 @@ def test_preview_uses_real_settings_and_is_read_only(qs):
     response = qs.client.post(qs.batches + "/preview", json=data)
     assert response.status_code == 200, response.text
     plan = response.json()
-    assert plan["metrics_status"] == "not_implemented"
+    assert plan["metrics_status"] == "available"
     assert plan["question_count"] == 2 and plan["result_count"] == 4
     assert plan["indexes_to_build"] == 0
     assert plan["differences"] == [{"parameter": "top_k", "values": [3, 5]}]
@@ -160,7 +160,7 @@ def test_json_export_contains_all_rows_settings_and_unknown_usage(qs):
     assert "attachment" in response.headers["content-disposition"]
     data = response.json()
     assert not data["is_partial"] and data["metrics"] == {
-        "status": "not_implemented",
+        "status": "available",
         "scores": None,
     }
     assert (

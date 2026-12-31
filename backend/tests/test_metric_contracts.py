@@ -111,8 +111,13 @@ def test_saved_input_handoff_does_not_call_retrieval_or_generation(saved, monkey
 def test_descriptors_expose_requirements_and_json_schemas(saved):
     project = f"{pipeline.BASE}/projects/{saved.qs.project_id}"
     catalog = saved.qs.client.get(project + "/metric-evaluators").json()
-    assert catalog["metrics_status"] == "not_implemented"
-    assert len(catalog["evaluators"]) == 1
+    assert catalog["metrics_status"] == "available"
+    assert {item["id"] for item in catalog["evaluators"]} == {
+        "transport_stub",
+        "hit_rate",
+        "mrr",
+        "evidence_recall",
+    }
     stub = catalog["evaluators"][0]
     assert stub["kind"] == "transport_validation"
     assert {r["field"] for r in stub["requirements"]} == {
@@ -278,7 +283,7 @@ def test_checks_keep_old_snapshots_and_export_both_contract_and_outcomes(saved):
     assert listed["total"] == 2
     exported = qs.client.get(f"{qs.batches}/{saved.batch['id']}/export").json()
     row = exported["results"][0]
-    assert exported["metrics"] == {"status": "not_implemented", "scores": None}
+    assert exported["metrics"] == {"status": "available", "scores": None}
     assert exported["evaluation_contract"]["input_schema_version"] == 1
     assert (
         row["metric_input_sha256"] == first["input_sha256"]

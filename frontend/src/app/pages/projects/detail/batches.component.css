@@ -304,3 +304,9 @@ code {
   border: 1px dashed var(--border, #53596e);
   border-radius: 8px;
 }
+
+.retrieval-report { margin: 20px 0; padding: 16px; border: 1px solid #d6e0ec; border-radius: 10px; }
+.retrieval-report h4 { margin: 0 0 10px; }
+.retrieval-report input { width: 90px; }
+.retrieval-result { margin: 12px 0; padding: 12px; background: #f2f6fb; border-radius: 8px; }
+.retrieval-result li { margin-block: 6px; overflow-wrap: anywhere; }
